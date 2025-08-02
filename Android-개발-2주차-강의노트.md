@@ -273,16 +273,19 @@ class MainActivity : AppCompatActivity() {
 ### 3.2 타이머 핵심 로직 구현
 
 ```kotlin
-private lateinit var timer: CountDownTimer
-
 private fun startTimer() {
+    // CountDownTimer: Android 기본 제공 카운트다운 클래스
+    // millisInFuture: 전체 시간 (밀리초)
+    // countDownInterval: 업데이트 간격 (보통 1000ms = 1초)
     timer = object : CountDownTimer(secondsRemaining * 1000, 1000) {
         override fun onTick(millisUntilFinished: Long) {
+            // 매 간격마다 호출되어 UI 업데이트
             secondsRemaining = millisUntilFinished / 1000
             updateCountdownUI()
         }
         
         override fun onFinish() {
+            // 타이머 완료 시 호출
             onTimerFinished(false)
         }
     }.start()
@@ -299,19 +302,19 @@ private fun onTimerFinished(isCancelled: Boolean) {
         // 작업 완료 시 포모도로 카운트 증가
         if (isWorkTime) {
             pomodoroCount++
-            binding.textPomodoroCount.text = "완료한 포모도로: $pomodoroCount"
+            binding.textPomodoroCount.text = getString(R.string.pomodoro_count_format, pomodoroCount)
         }
         
         // 알림 표시
         val message = if (isWorkTime) {
-            "작업 시간이 끝났습니다. 휴식하세요!"
+            getString(R.string.work_complete_message)
         } else {
-            "휴식 시간이 끝났습니다. 다시 집중하세요!"
+            getString(R.string.break_complete_message)
         }
         notificationHelper.showTimerFinishedNotification(message)
         
         // 다음 세션 준비
-        prepareNextSession()
+        switchToNextSession()
     } else {
         // 타이머 중지
         timerState = TimerState.STOPPED
@@ -321,20 +324,27 @@ private fun onTimerFinished(isCancelled: Boolean) {
     }
 }
 
-private fun prepareNextSession() {
+private fun switchToNextSession() {
     // 작업/휴식 전환
     isWorkTime = !isWorkTime
     
-    // 타이머 시간 설정
+    // 타이머 길이 설정
     timerLengthSeconds = if (isWorkTime) {
         WORK_TIME_MINUTES * 60
     } else {
-        BREAK_TIME_MINUTES * 60  // 기본 5분 휴식
+        // 4번째 포모도로 후에는 긴 휴식
+        if (pomodoroCount % 4 == 0 && pomodoroCount > 0) {
+            LONG_BREAK_TIME_MINUTES * 60
+        } else {
+            BREAK_TIME_MINUTES * 60
+        }
     }
     
     secondsRemaining = timerLengthSeconds
     timerState = TimerState.STOPPED
+    
     updateUI()
+    updateButtons()
 }
 ```
 
@@ -347,20 +357,30 @@ private fun playSound() {
         val notification = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val ringtone = RingtoneManager.getRingtone(applicationContext, notification)
         ringtone.play()
-    } catch (e: Exception) {
-        Toast.makeText(this, "알림음을 재생할 수 없습니다", Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+        // 사운드 재생 실패 시 무시
+        Toast.makeText(this, getString(R.string.sound_play_error), Toast.LENGTH_SHORT).show()
     }
 }
 
 // 진동 기능 (권한 체크 필수)
 private fun vibrate() {
+    // 진동 권한 체크
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.VIBRATE) 
         == PackageManager.PERMISSION_GRANTED) {
         try {
-            val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
-            // Min SDK 28이므로 VibrationEffect 사용
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Android S(31) 이상에서는 VibratorManager 사용
+                val vibratorManager = getSystemService(VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
+                vibratorManager.defaultVibrator
+            } else {
+                // 이전 버전에서는 deprecated API 사용
+                @Suppress("DEPRECATION")
+                getSystemService(VIBRATOR_SERVICE) as Vibrator
+            }
             vibrator.vibrate(VibrationEffect.createOneShot(1000, VibrationEffect.DEFAULT_AMPLITUDE))
         } catch (e: SecurityException) {
+            // 진동 권한이 없는 경우 무시
             e.printStackTrace()
         }
     }
@@ -372,10 +392,17 @@ private fun vibrate() {
 ```kotlin
 package com.example.mypomodorotimer
 
+import java.util.Locale
+
+/**
+ * 알림 관련 기능을 처리하는 헬퍼 클래스
+ * 타이머 완료 알림, 백그라운드 실행 알림 등을 관리
+ */
 class NotificationHelper(private val context: Context) {
     companion object {
         const val CHANNEL_ID = "pomodoro_timer_channel"
-        const val NOTIFICATION_ID = 1001
+        private const val TIMER_RUNNING_ID = 1001
+        private const val TIMER_FINISHED_ID = 1002
     }
     
     fun showTimerFinishedNotification(message: String) {
@@ -873,6 +900,28 @@ android:configChanges="orientation|screenSize|keyboardHidden"
 - [ ] 진동 기능
 - [ ] 백그라운드 알림
 - [ ] 다크 모드 지원
+
+---
+
+*수업 자료 마지막 업데이트: 2025년 7월 27일*
+---
+
+## 🔄 최신 변경사항
+
+### 코드 업데이트 (2025년 7월 27일)
+1. **nullable 타이머 변수**: `lateinit var timer` 대신 `private var timer: CountDownTimer? = null` 사용
+2. **알림 권한 런처**: Android 13+ 알림 권한 요청을 위한 `ActivityResultContracts` 사용
+3. **긴 휴식 기능**: 4번째 포모도로 후 15분 긴 휴식 추가
+4. **VibratorManager**: Android S(31) 이상에서 deprecated VIBRATOR_SERVICE 대신 VibratorManager 사용
+5. **문자열 리소스**: 하드코딩된 문자열 대신 strings.xml 리소스 사용
+6. **알림 ID 분리**: 실행 중/완료 알림을 별도 ID로 관리
+7. **프로그레스 바 Overdraw 제거**: XML에서 배경색 제거, 코드에서 동적 설정
+
+### lint 경고 수정
+- SetTextI18n 경고 해결: `getString(R.string.timer_format)` 사용
+- UnusedResources 경고 해결: timer_format 문자열 활용
+- Overdraw 경고 해결: 레이아웃 배경색 제거
+- Deprecated API 경고 해결: VibratorManager 사용
 
 ---
 
